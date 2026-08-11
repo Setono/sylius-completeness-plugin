@@ -204,10 +204,13 @@ Conditions and expressions use the Symfony ExpressionLanguage. A **condition** d
 grants partial credit).
 
 The condition and expression fields (and the preview scratchpad) are enhanced with a
-[CodeMirror](https://codemirror.net/) editor that adds syntax highlighting and autocompletion of the
-in-scope variables and the registered functions (host-added functions included). CodeMirror is loaded
-from a versioned, SRI-pinned CDN, so the plugin needs no asset build; if it is unavailable the fields
-degrade gracefully to plain textareas.
+[CodeMirror](https://codemirror.net/) editor that adds syntax highlighting, autocompletion of the
+in-scope variables and the registered functions (host-added functions included), and **as-you-type
+linting**: the editor round-trips to a small admin endpoint running the same server-side validator
+that guards saves, so syntax errors, unknown functions and unknown variables are underlined with the
+error message (including "did you mean…?" proposals) while you type. CodeMirror is loaded from a
+versioned, SRI-pinned CDN, so the plugin needs no asset build; if it is unavailable the fields degrade
+gracefully to plain textareas, and expressions are still compile-validated on save either way.
 
 Variables in scope: `product`, `channel`, `locale`, `channelCode`, `localeCode`.
 
@@ -263,7 +266,7 @@ setono_sylius_completeness:
     default_channel_code: ~             # channel used by the default_channel strategy
     default_ready_threshold: 80         # green/"ready" line when a context has no override
     amber_band: 20                      # width of the amber zone below the threshold (0 disables amber)
-    weight_tiers:
+    weight_tiers:                       # configuring this node replaces the default tiers entirely
         low: 1
         medium: 3
         high: 6
@@ -288,6 +291,59 @@ bin/console setono:completeness:recalculate --all
 # Recalculate specific products
 bin/console setono:completeness:recalculate --product=SKU-1 --product=SKU-2
 ```
+
+## Development
+
+```bash
+git clone https://github.com/Setono/sylius-completeness-plugin.git
+cd sylius-completeness-plugin
+composer install
+```
+
+### Test application
+
+The repository ships a full Sylius application in `tests/Application` used by the functional tests, the
+Playwright e2e suite and for manual testing. It expects a MySQL/MariaDB server on `127.0.0.1` (user
+`root`, no password; override `DATABASE_URL` in `tests/Application/.env.local` if yours differs):
+
+```bash
+cd tests/Application
+
+yarn install && yarn build
+bin/console assets:install public
+
+bin/console doctrine:database:create
+bin/console doctrine:schema:create
+
+bin/console sylius:fixtures:load default --no-interaction                     # a demo catalog
+bin/console sylius:fixtures:load setono_sylius_completeness --no-interaction  # the starter rubric
+bin/console setono:completeness:recalculate --all                             # score the catalog
+
+symfony server:start --port=8033 --no-tls
+```
+
+Then open <http://127.0.0.1:8033/admin> and log in with `sylius` / `sylius`. Port 8033 is the
+convention — the Playwright suite defaults to it.
+
+### Running the test suites
+
+```bash
+composer phpunit -- --exclude-group functional  # unit tests, no database needed
+composer phpunit -- --group functional          # functional tests: boot tests/Application in APP_ENV=test
+composer analyse                                # PHPStan (level max)
+composer check-style                            # ECS
+vendor/bin/rector process --dry-run             # Rector
+vendor/bin/infection                            # mutation tests
+```
+
+The functional tests run in `APP_ENV=test`, so create that environment's database once:
+
+```bash
+(cd tests/Application && APP_ENV=test bin/console doctrine:database:create && APP_ENV=test bin/console doctrine:schema:create)
+```
+
+The browser (Playwright) specs live in [`tests/e2e`](tests/e2e) — see
+[its README](tests/e2e/README.md) for running them against the test application.
 
 ## Translations
 
