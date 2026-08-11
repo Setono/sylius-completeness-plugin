@@ -1,19 +1,25 @@
 {# Progressive enhancement: turn every `textarea[data-ssc-expression]` into a CodeMirror editor with
-   ExpressionLanguage syntax highlighting and autocompletion of the in-scope variables, the registered
+   ExpressionLanguage syntax highlighting, autocompletion of the in-scope variables, the registered
    expression functions (with their signature and description) and the most useful
-   `product.`/`channel.`/`locale.` getters. CodeMirror is loaded from a versioned, SRI-pinned CDN so the
-   plugin needs no asset build; if it fails to load the plain textareas keep working. #}
+   `product.`/`channel.`/`locale.` getters, plus as-you-type linting through the admin lint endpoint
+   (the same server-side validator that guards saves). CodeMirror is loaded from a versioned,
+   SRI-pinned CDN so the plugin needs no asset build; if it fails to load the plain textareas keep
+   working, and if only the lint endpoint is unreachable the editor simply shows no diagnostics. #}
 
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css"
       integrity="sha384-zaeBlB/vwYsDRSlFajnDd7OydJ0cWk+c2OWybl3eSUf6hW2EbhlCsQPqKr3gkznT" crossorigin="anonymous" referrerpolicy="no-referrer">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/show-hint.min.css"
       integrity="sha384-TU/qRI67N04B589luYdn1ZMRIGgJic3GB1WsvLJTRh92VO26vpxI4dCKiDtsR4fw" crossorigin="anonymous" referrerpolicy="no-referrer">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/lint/lint.min.css"
+      integrity="sha384-Ak5dQjcpdN50T45SVkgBKBDcZyJCOi+x6xhDyDAFaNbVK1ksLKnXjHInMFgpaEZh" crossorigin="anonymous" referrerpolicy="no-referrer">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"
         integrity="sha384-ZYmwuq4n2gOcNxMSiJ6jyTj+BbIrilr7p6dlq6q5nmSWKmsH9UU4K1qqjycMkfmR" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/mode/simple.min.js"
         integrity="sha384-5+aYjV0V2W3IwhAYp/9WOrGMv1TaYkCjnkkW7Hv3yJQo28MergRCSRaUIUzDUs2J" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/show-hint.min.js"
         integrity="sha384-qCnKPgNYgVO8RO19jShRRAfU75+KVnN1cQy+8CPX/TTwJsUEJ/EpnwKx2UOyLx8c" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/lint/lint.min.js"
+        integrity="sha384-HNYF5fuMauz4BDEq0KOgo2QLUSWu887+Ds715yDb9v+czc6YdQozOoX2yFUq5ZzX" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 
 <style>
     .CodeMirror {
@@ -35,6 +41,7 @@
         padding: 0;
     }
     .CodeMirror-hint { padding: 5px 9px; border-bottom: 1px solid rgba(0, 0, 0, .04); }
+    .CodeMirror-lint-tooltip { z-index: 1002; font-family: inherit; }
     .ssc-hint-sig { font-family: monospace; font-weight: 600; }
     .ssc-hint-desc { font-size: .82em; color: #6b7280; white-space: normal; }
     li.CodeMirror-hint-active .ssc-hint-desc { color: rgba(255, 255, 255, .9); }
@@ -51,6 +58,7 @@
         };
         var FUNCTIONS = {{ ssc_expression_functions()|json_encode|raw }};
         var DOCS = {{ ssc_expression_function_docs()|json_encode|raw }};
+        var LINT_URL = {{ path('setono_sylius_completeness_admin_lint')|json_encode|raw }};
 
         // a small type model of the object variables and the getters worth autocompleting, so member
         // access follows getter chains (e.g. `channel.getBaseCurrency().getCode()`). Each getter maps
@@ -214,6 +222,40 @@
             return completion;
         }
 
+        // async linter for the CodeMirror lint addon: POSTs the buffer to the admin lint endpoint,
+        // which runs the same server-side validator that guards rule saves. The addon debounces
+        // re-lints itself (default 500 ms); an unreachable endpoint reports no diagnostics
+        function lintExpression(text, updateLinting, options, cm) {
+            if (text.trim() === '') {
+                updateLinting(cm, []);
+                return;
+            }
+
+            fetch(LINT_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({ expression: text })
+            }).then(function (response) {
+                return response.ok ? response.json() : null;
+            }).then(function (result) {
+                if (!result || result.valid) {
+                    updateLinting(cm, []);
+                    return;
+                }
+
+                // the server position is a 1-based cursor that can point just past the buffer
+                var start = Math.max(0, Math.min((result.position || 1) - 1, text.length - 1));
+                updateLinting(cm, [{
+                    message: result.error,
+                    severity: 'error',
+                    from: cm.posFromIndex(start),
+                    to: cm.posFromIndex(Math.min(start + 1, text.length))
+                }]);
+            }).catch(function () {
+                updateLinting(cm, []);
+            });
+        }
+
         function enhance() {
             if (typeof window.CodeMirror === 'undefined') {
                 return;
@@ -228,6 +270,7 @@
                     mode: mode,
                     lineWrapping: true,
                     viewportMargin: Infinity,
+                    lint: { getAnnotations: lintExpression, async: true },
                     extraKeys: { 'Ctrl-Space': 'autocomplete' }
                 });
                 editor.setOption('hintOptions', { completeSingle: false, hint: hint });

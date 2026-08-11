@@ -31,6 +31,11 @@
             <argument type="service" id="router"/>
         </service>
 
+        <service id="Setono\SyliusCompletenessPlugin\Controller\Admin\LintAction"
+                 public="true">
+            <argument type="service" id="Setono\SyliusCompletenessPlugin\Expression\ExpressionValidator"/>
+        </service>
+
         <service id="Setono\SyliusCompletenessPlugin\Controller\Admin\PreviewAction"
                  public="true">
             <argument type="service" id="form.factory"/>

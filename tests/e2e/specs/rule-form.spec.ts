@@ -40,6 +40,23 @@ test('a rule can be created and shows up in the grid', async ({ page }) => {
     await expect(page.getByText(label)).toBeVisible();
 });
 
+test('the condition editor lints as you type', async ({ page }) => {
+    await page.goto('/admin/completeness/rules/new');
+
+    // the CodeMirror editor sits right after the (hidden) condition textarea it enhances
+    const editor = page.locator('#setono_sylius_completeness_completeness_rule_condition + .CodeMirror');
+    await editor.click();
+    await page.keyboard.type('this_function_does_not_exist(product)');
+
+    // the lint addon debounces ~500 ms and then round-trips to the admin lint endpoint
+    await expect(page.locator('.CodeMirror-lint-mark-error').first()).toBeVisible({ timeout: 10_000 });
+
+    // correcting the expression clears the diagnostic again
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('product.getName() != ""');
+    await expect(page.locator('.CodeMirror-lint-mark-error')).toHaveCount(0, { timeout: 10_000 });
+});
+
 test('the rules grid exposes channel and locale filters', async ({ page }) => {
     await page.goto('/admin/completeness/rules/');
     await expect(page.locator('select[name="criteria[channelCode]"]')).toBeVisible();

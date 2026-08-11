@@ -56,3 +56,9 @@ setono_sylius_completeness_admin_preview:
     methods: [GET]
     defaults:
         _controller: Setono\SyliusCompletenessPlugin\Controller\Admin\PreviewAction
+
+setono_sylius_completeness_admin_lint:
+    path: /lint
+    methods: [POST]
+    defaults:
+        _controller: Setono\SyliusCompletenessPlugin\Controller\Admin\LintAction
