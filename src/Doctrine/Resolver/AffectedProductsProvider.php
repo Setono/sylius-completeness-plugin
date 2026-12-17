@@ -54,9 +54,7 @@ final class AffectedProductsProvider implements AffectedProductsProviderInterfac
      */
     private function resolveResolver(string $class): ?AffectedProductsResolverInterface
     {
-        if (null === $this->resolverMap) {
-            $this->resolverMap = [];
-        }
+        $this->resolverMap ??= [];
 
         if (array_key_exists($class, $this->resolverMap)) {
             return $this->resolverMap[$class];
