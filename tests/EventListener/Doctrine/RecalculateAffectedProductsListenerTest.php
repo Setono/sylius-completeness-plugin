@@ -325,9 +325,7 @@ final class FakeUnitOfWork extends UnitOfWork
     public function &getEntityChangeSet($entity): array
     {
         $key = spl_object_id($entity);
-        if (!isset($this->changeSets[$key])) {
-            $this->changeSets[$key] = [];
-        }
+        $this->changeSets[$key] ??= [];
 
         return $this->changeSets[$key];
     }
